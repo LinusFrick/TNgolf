@@ -23,6 +23,9 @@ body[data-theme="light"] {
   --color-text-primary: #27201a;
   --color-text-secondary: #076963;
   --color-bg-primary: #fff;
+  /* Halvgenomskinlig: sektionerna ligger ovanför 3D-bollen, så en täckande färg skulle dölja den */
+  --color-bg-tint: rgba(16, 72, 72, 0.045);
+  --color-text-muted: #5b6670;
   --color-bg-toggle: #1e90ff;
 }
 
@@ -30,7 +33,24 @@ body[data-theme="dark"] {
   --color-text-primary: #e3e3e3;
   --color-text-secondary: #ff6b00;
   --color-bg-primary: #15232d;
+  --color-bg-tint: rgba(255, 255, 255, 0.04);
+  --color-text-muted: #9aa8b3;
   --color-bg-toggle: #a9a9a9;
+}
+
+/* Mjuk nyans för varannan sektion: tonar in och ut så att det aldrig blir en hård kant mot nästa sektion */
+.section-tint {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--color-bg-tint) 25%,
+    var(--color-bg-tint) 75%,
+    transparent 100%
+  );
+}
+
+.text-muted {
+  color: var(--color-text-muted);
 }
 
 html {

@@ -5,7 +5,8 @@ module.exports = {
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
   ],
-  darkMode: 'class',
+  // Temaknappen sätter data-theme på <body>, så dark:-klasserna ska följa det attributet
+  darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {
       backgroundImage: {
