@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { useIsCoach } from '../lib/useIsCoach';
+import { useIsAdmin } from '../lib/useIsAdmin';
 
 const sections = [
   { id: 'section-1', label: 'Hem' },
@@ -20,7 +20,7 @@ export default function SideNav() {
   const [activeSection, setActiveSection] = useState('section-1');
   const { data: session } = useSession();
   const pathname = usePathname();
-  const { isCoach, isLoading: isCheckingCoach } = useIsCoach();
+  const { isAdmin, isLoading: isCheckingAdmin } = useIsAdmin();
 
   const scrollToSection = (sectionId) => {
     const element = document.getElementById(sectionId);
@@ -99,8 +99,8 @@ export default function SideNav() {
         ))}
         {/* Conditional link based on user role */}
         <li className="md:mt-1 lg:mt-1.5">
-          {isCheckingCoach ? (
-            // Skeleton loader while checking coach status - show skeleton if checking OR if we have session and still checking
+          {isCheckingAdmin ? (
+            // Skeleton loader while checking admin status - show skeleton if checking OR if we have session and still checking
             <div 
               className={`w-full rounded-lg min-h-[44px] animate-pulse ${
                 isLight ? 'bg-gray-700/30' : 'bg-gray-700/50'
@@ -112,11 +112,11 @@ export default function SideNav() {
                 isLight ? 'bg-gray-600/30' : 'bg-gray-600/50'
               }`}></div>
             </div>
-          ) : isCoach ? (
-            // Admin link - only for coach
+          ) : isAdmin ? (
+            // Admin link - only for admins
             <Link
               href="/admin"
-              aria-label="Coach Dashboard"
+              aria-label="Admin"
               aria-current={pathname === '/admin' ? 'page' : undefined}
               className={`w-full text-left rounded-lg transition-all duration-200 min-h-[44px] min-w-[44px]
                 md:px-3 md:py-2.5 md:text-sm

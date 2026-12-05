@@ -1,25 +1,24 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../../../../lib/prisma";
 import { authOptions } from "../../../auth/[...nextauth]/route";
-import { isCoachEmail } from "../../../../lib/isCoach";
+import { isAdmin } from "../../../../lib/isAdmin";
 import { sendBookingConfirmationEmail, sendCancellationConfirmationEmail } from "../../../../lib/email";
-import Stripe from "stripe";
+import { getReceiptUrl, refundBookingPayment } from "../../../../lib/stripe";
 
-const prisma = new PrismaClient();
 
 export async function PATCH(request, { params }) {
   try {
     const session = await getServerSession(authOptions);
 
-    if (!session?.user?.email) {
+    if (!session?.user?.id) {
       return NextResponse.json(
         { error: "Ej autentiserad" },
         { status: 401 }
       );
     }
 
-    if (!isCoachEmail(session.user.email)) {
+    if (!(await isAdmin(session))) {
       return NextResponse.json(
         { error: "Ingen behörighet" },
         { status: 403 }
@@ -57,9 +56,60 @@ export async function PATCH(request, { params }) {
       );
     }
 
+    if (booking.status === status) {
+      return NextResponse.json(booking);
+    }
+
+    // En återbetald bokning är avslutad – den kan inte återaktiveras utan ny betalning
+    if (booking.paymentStatus === 'refunded') {
+      return NextResponse.json(
+        { error: "Bokningen är återbetald och kan inte återaktiveras" },
+        { status: 400 }
+      );
+    }
+
+    // Bara betalda bokningar kan bekräftas
+    if (status === 'confirmed' && booking.paymentStatus !== 'paid') {
+      return NextResponse.json(
+        { error: "Bokningen är inte betald än och kan inte bekräftas" },
+        { status: 400 }
+      );
+    }
+
+    const data = { status };
+    let refundedAmount = null;
+
+    // Avbokning av en betald bokning: återbetala FÖRST. Misslyckas återbetalningen avbokas inget,
+    // så att admin kan försöka igen i stället för att kunden blir av med både tid och pengar.
+    if (status === 'cancelled' && booking.paymentStatus === 'paid') {
+      if (!booking.stripePaymentIntentId) {
+        return NextResponse.json(
+          { error: "Betalningen saknar Stripe-referens – återbetala manuellt i Stripe och försök igen" },
+          { status: 409 }
+        );
+      }
+
+      try {
+        const refund = await refundBookingPayment(booking);
+        refundedAmount = refund.amount / 100; // öre → kronor
+      } catch (refundError) {
+        console.error(`Refund failed for booking ${booking.id}:`, refundError);
+        return NextResponse.json(
+          { error: "Återbetalningen misslyckades, bokningen är inte avbokad. Försök igen eller återbetala i Stripe." },
+          { status: 502 }
+        );
+      }
+
+      data.paymentStatus = 'refunded';
+    }
+
+    if (status === 'cancelled' && booking.cancellationRequest === 'pending') {
+      data.cancellationRequest = 'approved';
+    }
+
     const updatedBooking = await prisma.booking.update({
       where: { id },
-      data: { status },
+      data,
       include: {
         user: {
           select: {
@@ -72,25 +122,7 @@ export async function PATCH(request, { params }) {
 
     // När admin bekräftar bokningen, skicka bekräftelse till kunden
     if (status === 'confirmed' && booking.paymentStatus === 'paid') {
-      // Get receipt URL from Stripe if available
-      let receiptUrl = null;
-      if (booking.stripePaymentIntentId) {
-        try {
-          const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-            apiVersion: "2024-12-18.acacia",
-          });
-          const paymentIntent = await stripe.paymentIntents.retrieve(booking.stripePaymentIntentId, {
-            expand: ['charges'],
-          });
-          if (paymentIntent.charges?.data?.length > 0) {
-            const charge = paymentIntent.charges.data[0];
-            receiptUrl = charge.receipt_url;
-          }
-        } catch (stripeError) {
-          console.error('Error fetching receipt URL:', stripeError);
-          // Continue without receipt URL
-        }
-      }
+      const receiptUrl = await getReceiptUrl(booking.stripePaymentIntentId);
 
       // Send confirmation email to customer
       try {
@@ -105,7 +137,7 @@ export async function PATCH(request, { params }) {
     // När admin avbokar bokningen, skicka bekräftelse till kunden
     if (status === 'cancelled') {
       try {
-        await sendCancellationConfirmationEmail(updatedBooking, updatedBooking.user);
+        await sendCancellationConfirmationEmail(updatedBooking, updatedBooking.user, { refundedAmount });
         console.log(`Booking ${booking.id} cancelled by admin - cancellation confirmation email sent to customer`);
       } catch (emailError) {
         console.error(`Failed to send cancellation confirmation email:`, emailError);
@@ -127,14 +159,14 @@ export async function DELETE(request, { params }) {
   try {
     const session = await getServerSession(authOptions);
 
-    if (!session?.user?.email) {
+    if (!session?.user?.id) {
       return NextResponse.json(
         { error: "Ej autentiserad" },
         { status: 401 }
       );
     }
 
-    if (!isCoachEmail(session.user.email)) {
+    if (!(await isAdmin(session))) {
       return NextResponse.json(
         { error: "Ingen behörighet" },
         { status: 403 }
@@ -144,6 +176,20 @@ export async function DELETE(request, { params }) {
     // In Next.js 15+, params might be a Promise
     const resolvedParams = await params;
     const { id } = resolvedParams || params;
+
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) {
+      return NextResponse.json({ error: "Bokning hittades inte" }, { status: 404 });
+    }
+
+    // En betald bokning får inte bara försvinna – då finns ingen spårning av pengarna.
+    // Den måste avbokas först (vilket återbetalar kunden).
+    if (booking.paymentStatus === 'paid') {
+      return NextResponse.json(
+        { error: "Bokningen är betald. Avboka den först så att kunden får pengarna tillbaka." },
+        { status: 400 }
+      );
+    }
 
     await prisma.booking.delete({
       where: { id },

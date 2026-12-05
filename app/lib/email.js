@@ -2,6 +2,23 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+// Allt som kunden själv har skrivit (namn, e-post, anteckningar) måste escapas innan det
+// hamnar i HTML – annars kan kunden bädda in länkar/HTML som visas i coachens inkorg.
+// Används bara i HTML-versionerna; textversionerna är vanlig text.
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Escapar och behåller radbrytningar i flerradig text
+function escMultiline(value) {
+  return esc(value).replace(/\r?\n/g, '<br>');
+}
+
 const SERVICE_TYPES = {
   'golftraning': { name: 'Golfträning', description: 'Personlig golfträning för att förbättra ditt tekniska spel' },
   'mental-traning': { name: 'Mental träning (Golf & Mind)', description: 'Arbeta med din mentala styrka och fokus' },
@@ -32,15 +49,15 @@ export async function sendBookingConfirmationEmail(booking, user, receiptUrl = n
           </div>
           
           <div style="background-color: white; padding: 20px; border-radius: 8px; border: 1px solid #e5e7eb;">
-            <p>Hej ${user.name || 'där'}!</p>
+            <p>Hej ${esc(user.name || 'där')}!</p>
             
             <p>Tack för att du har bokat en tid hos oss. Din bokning är bekräftad och betald.</p>
             
             <div style="background-color: #f3f4f6; padding: 15px; border-radius: 6px; margin: 20px 0;">
               <h2 style="margin-top: 0; color: #1f2937;">Bokningsinformation</h2>
-              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${service.name}</p>
+              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${esc(service.name)}</p>
               <p style="margin: 8px 0;"><strong>Datum:</strong> ${dateStr}</p>
-              <p style="margin: 8px 0;"><strong>Tid:</strong> ${booking.time}</p>
+              <p style="margin: 8px 0;"><strong>Tid:</strong> ${esc(booking.time)}</p>
               ${booking.amount ? `<p style="margin: 8px 0;"><strong>Belopp:</strong> ${booking.amount.toLocaleString('sv-SE')} kr</p>` : ''}
             </div>
             
@@ -49,7 +66,7 @@ export async function sendBookingConfirmationEmail(booking, user, receiptUrl = n
             ${booking.notes ? `
               <div style="background-color: #fef3c7; padding: 15px; border-radius: 6px; margin: 20px 0; border-left: 4px solid #f59e0b;">
                 <p style="margin: 0;"><strong>Dina anteckningar:</strong></p>
-                <p style="margin: 8px 0 0 0;">${booking.notes}</p>
+                <p style="margin: 8px 0 0 0;">${escMultiline(booking.notes)}</p>
               </div>
             ` : ''}
             
@@ -68,7 +85,7 @@ export async function sendBookingConfirmationEmail(booking, user, receiptUrl = n
             </p>
             ${receiptUrl ? `
               <p style="margin: 10px 0 0 0; font-size: 11px;">
-                Du kan också <a href="${receiptUrl}" style="color: #6b7280; text-decoration: underline;">ladda ner kvittot från Stripe</a>.
+                Du kan också <a href="${esc(receiptUrl)}" style="color: #6b7280; text-decoration: underline;">ladda ner kvittot från Stripe</a>.
               </p>
             ` : ''}
           </div>
@@ -165,10 +182,10 @@ export async function sendCancellationRequestEmail(booking, user) {
             
             <div style="background-color: #f3f4f6; padding: 15px; border-radius: 6px; margin: 20px 0;">
               <h2 style="margin-top: 0; color: #1f2937;">Bokningsinformation</h2>
-              <p style="margin: 8px 0;"><strong>Kund:</strong> ${user.name || 'Okänt'} (${user.email})</p>
-              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${service.name}</p>
+              <p style="margin: 8px 0;"><strong>Kund:</strong> ${esc(user.name || 'Okänt')} (${esc(user.email)})</p>
+              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${esc(service.name)}</p>
               <p style="margin: 8px 0;"><strong>Datum:</strong> ${dateStr}</p>
-              <p style="margin: 8px 0;"><strong>Tid:</strong> ${booking.time}</p>
+              <p style="margin: 8px 0;"><strong>Tid:</strong> ${esc(booking.time)}</p>
               <p style="margin: 8px 0;"><strong>Boknings-ID:</strong> ${booking.id}</p>
               ${booking.amount ? `<p style="margin: 8px 0;"><strong>Belopp:</strong> ${booking.amount.toLocaleString('sv-SE')} kr</p>` : ''}
             </div>
@@ -240,7 +257,7 @@ Logga in på admin-panelen för att hantera avbokningen.
   }
 }
 
-export async function sendCancellationConfirmationEmail(booking, user) {
+export async function sendCancellationConfirmationEmail(booking, user, { refundedAmount = null } = {}) {
   try {
     const service = SERVICE_TYPES[booking.serviceType] || { name: booking.serviceType, description: '' };
     const dateStr = new Date(booking.date).toLocaleDateString('sv-SE', {
@@ -264,15 +281,26 @@ export async function sendCancellationConfirmationEmail(booking, user) {
           </div>
           
           <div style="background-color: white; padding: 20px; border-radius: 8px; border: 1px solid #e5e7eb;">
-            <p>Hej ${user.name || 'där'}!</p>
+            <p>Hej ${esc(user.name || 'där')}!</p>
             
             <p>Din bokning har avbokats av admin.</p>
-            
+
+            ${refundedAmount ? `
+              <div style="background-color: #d1fae5; padding: 15px; border-radius: 6px; margin: 20px 0; border-left: 4px solid #10b981;">
+                <p style="margin: 0; font-weight: bold; color: #065f46;">
+                  Du får tillbaka ${refundedAmount.toLocaleString('sv-SE')} kr.
+                </p>
+                <p style="margin: 8px 0 0 0; font-size: 14px; color: #065f46;">
+                  Pengarna återbetalas till kortet du betalade med. Det brukar ta 5–10 bankdagar innan de syns på kontot.
+                </p>
+              </div>
+            ` : ''}
+
             <div style="background-color: #f3f4f6; padding: 15px; border-radius: 6px; margin: 20px 0;">
               <h2 style="margin-top: 0; color: #1f2937;">Bokningsinformation</h2>
-              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${service.name}</p>
+              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${esc(service.name)}</p>
               <p style="margin: 8px 0;"><strong>Datum:</strong> ${dateStr}</p>
-              <p style="margin: 8px 0;"><strong>Tid:</strong> ${booking.time}</p>
+              <p style="margin: 8px 0;"><strong>Tid:</strong> ${esc(booking.time)}</p>
               <p style="margin: 8px 0;"><strong>Boknings-ID:</strong> ${booking.id}</p>
             </div>
             
@@ -293,7 +321,9 @@ Din bokning har avbokats
 Hej ${user.name || 'där'}!
 
 Din bokning har avbokats av admin.
-
+${refundedAmount ? `
+Du får tillbaka ${refundedAmount.toLocaleString('sv-SE')} kr till kortet du betalade med. Det brukar ta 5–10 bankdagar innan pengarna syns på kontot.
+` : ''}
 Bokningsinformation:
 - Tjänst: ${service.name}
 - Datum: ${dateStr}
@@ -354,10 +384,10 @@ export async function sendNewBookingNotificationEmail(booking, user, receiptUrl 
             
             <div style="background-color: #f3f4f6; padding: 15px; border-radius: 6px; margin: 20px 0;">
               <h2 style="margin-top: 0; color: #1f2937;">Bokningsinformation</h2>
-              <p style="margin: 8px 0;"><strong>Kund:</strong> ${user.name || 'Okänt'} (${user.email})</p>
-              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${service.name}</p>
+              <p style="margin: 8px 0;"><strong>Kund:</strong> ${esc(user.name || 'Okänt')} (${esc(user.email)})</p>
+              <p style="margin: 8px 0;"><strong>Tjänst:</strong> ${esc(service.name)}</p>
               <p style="margin: 8px 0;"><strong>Datum:</strong> ${dateStr}</p>
-              <p style="margin: 8px 0;"><strong>Tid:</strong> ${booking.time}</p>
+              <p style="margin: 8px 0;"><strong>Tid:</strong> ${esc(booking.time)}</p>
               <p style="margin: 8px 0;"><strong>Boknings-ID:</strong> ${booking.id}</p>
               ${booking.amount ? `<p style="margin: 8px 0;"><strong>Belopp:</strong> ${booking.amount.toLocaleString('sv-SE')} kr</p>` : ''}
               <p style="margin: 8px 0;"><strong>Betalningsstatus:</strong> Betald ✓</p>
@@ -366,7 +396,7 @@ export async function sendNewBookingNotificationEmail(booking, user, receiptUrl 
             ${booking.notes ? `
               <div style="background-color: #fef3c7; padding: 15px; border-radius: 6px; margin: 20px 0; border-left: 4px solid #f59e0b;">
                 <p style="margin: 0;"><strong>Kundens anteckningar:</strong></p>
-                <p style="margin: 8px 0 0 0;">${booking.notes}</p>
+                <p style="margin: 8px 0 0 0;">${escMultiline(booking.notes)}</p>
               </div>
             ` : ''}
             

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { authOptions } from "../auth/[...nextauth]/route";
-
-const prisma = new PrismaClient();
+import { prisma } from "../../lib/prisma";
+import { SERVICES, TIME_SLOTS, blockingBookingWhere, expiredPendingWhere } from "../../lib/bookings";
 
 export async function GET(request) {
   try {
@@ -35,6 +35,8 @@ export async function GET(request) {
   }
 }
 
+const SLOT_TAKEN = "Denna tid är redan bokad";
+
 export async function POST(request) {
   try {
     const session = await getServerSession(authOptions);
@@ -55,11 +57,28 @@ export async function POST(request) {
       );
     }
 
+    const service = SERVICES[serviceType];
+    if (!service) {
+      return NextResponse.json({ error: "Ogiltig tjänst" }, { status: 400 });
+    }
+
+    if (!TIME_SLOTS.includes(time)) {
+      return NextResponse.json({ error: "Ogiltig tid" }, { status: 400 });
+    }
+
+    // Kortbetalning via Stripe är det enda betalsättet – en bokning utan betalning ska inte kunna skapas
+    if (paymentMethod !== 'stripe') {
+      return NextResponse.json({ error: "Ogiltigt betalsätt" }, { status: 400 });
+    }
+
     // Parse date correctly to avoid timezone issues
     // date is in format "YYYY-MM-DD"
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return NextResponse.json({ error: "Ogiltigt datum" }, { status: 400 });
+    }
     const [year, month, day] = date.split('-').map(Number);
     const bookingDate = new Date(year, month - 1, day, 0, 0, 0, 0); // month is 0-indexed
-    
+
     // Validate date - no bookings on Sundays (day 0)
     if (bookingDate.getDay() === 0) {
       return NextResponse.json(
@@ -78,71 +97,58 @@ export async function POST(request) {
       );
     }
 
-    // Clean up old pending bookings that haven't been paid (older than 30 minutes)
-    // This frees up time slots if someone started booking but didn't complete payment
-    const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
-    await prisma.booking.deleteMany({
-      where: {
-        status: 'pending',
-        paymentStatus: 'pending',
-        createdAt: {
-          lt: thirtyMinutesAgo,
+    // Städa bort obetalda bokningar vars reservation har gått ut. Deras Stripe-session har då
+    // också gått ut (se CHECKOUT_EXPIRY_MINUTES), så ingen kan längre betala för dem.
+    await prisma.booking.deleteMany({ where: expiredPendingWhere() });
+
+    // Kontrollera och skapa i samma serialiserbara transaktion: om två personer bokar samma tid
+    // samtidigt avbryter Postgres den ena i stället för att släppa igenom båda.
+    let booking;
+    try {
+      booking = await prisma.$transaction(
+        async (tx) => {
+          const [existingBooking, blockedSlot] = await Promise.all([
+            tx.booking.findFirst({
+              where: { date: bookingDate, time, ...blockingBookingWhere() },
+              select: { id: true },
+            }),
+            tx.blockedSlot.findFirst({
+              where: { date: bookingDate, time },
+              select: { id: true },
+            }),
+          ]);
+
+          if (existingBooking || blockedSlot) return null;
+
+          return tx.booking.create({
+            data: {
+              userId: session.user.id,
+              serviceType,
+              date: bookingDate,
+              time,
+              notes: notes || null,
+              paymentMethod: 'stripe',
+              paymentStatus: 'pending',
+              amount: service.price,
+              status: 'pending',
+            },
+          });
         },
-      },
-    });
-
-    // Check if time slot is already booked
-    // Only check for confirmed bookings or paid bookings (not pending payments)
-    const existingBooking = await prisma.booking.findFirst({
-      where: {
-        date: bookingDate,
-        time: time,
-        OR: [
-          { status: 'confirmed' },
-          { paymentStatus: 'paid' }, // Paid but not yet confirmed by admin
-        ],
-      },
-    });
-
-    if (existingBooking) {
-      return NextResponse.json(
-        { error: "Denna tid är redan bokad" },
-        { status: 400 }
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
       );
+    } catch (error) {
+      // P2034 = transaktionen krockade med en samtidig bokning
+      if (error?.code === 'P2034') {
+        return NextResponse.json({ error: SLOT_TAKEN }, { status: 409 });
+      }
+      throw error;
     }
 
-    // Get service price
-    const SERVICE_TYPES = {
-      'golftraning': { price: 1079 },
-      'mental-traning': { price: 1079 },
-      'gruppträning': { price: 1079 },
-    };
-    const service = SERVICE_TYPES[serviceType];
-    const amount = service ? service.price : 0;
-
-    const booking = await prisma.booking.create({
-      data: {
-        userId: session.user.id,
-        serviceType,
-        date: bookingDate, // Use the correctly parsed date
-        time,
-        notes: notes || null,
-        paymentMethod: paymentMethod || null,
-        paymentStatus: paymentMethod === 'stripe' ? 'pending' : null,
-        amount: paymentMethod === 'stripe' ? amount : null,
-        status: 'pending',
-      },
-    });
-
-    // If Stripe payment, return booking with payment initiation flag
-    if (paymentMethod === 'stripe') {
-      return NextResponse.json({
-        ...booking,
-        requiresPayment: true,
-      }, { status: 201 });
+    if (!booking) {
+      return NextResponse.json({ error: SLOT_TAKEN }, { status: 409 });
     }
 
-    return NextResponse.json(booking, { status: 201 });
+    return NextResponse.json({ ...booking, requiresPayment: true }, { status: 201 });
   } catch (error) {
     console.error("Error creating booking:", error);
     return NextResponse.json(
@@ -151,4 +157,3 @@ export async function POST(request) {
     );
   }
 }
-

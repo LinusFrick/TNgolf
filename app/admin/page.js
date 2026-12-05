@@ -40,11 +40,11 @@ export default function AdminPage() {
     if (status === "unauthenticated") {
       router.push("/login");
     } else if (status === "authenticated") {
-      checkCoachAccess();
+      checkAdminAccess();
     }
   }, [status, router]);
 
-  const checkCoachAccess = async () => {
+  const checkAdminAccess = async () => {
     try {
       const response = await fetch('/api/admin/bookings');
       if (response.status === 403) {
@@ -291,7 +291,7 @@ export default function AdminPage() {
     <div className={`min-h-screen ${bgColor} ${textColor} py-12 px-4 pt-40 sm:pt-44 md:pt-48 lg:pt-52`}>
       <div className="max-w-6xl mx-auto">
         <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2">Coach Dashboard</h1>
+          <h1 className="text-4xl font-bold mb-2">Admin</h1>
           <p className={`text-sm ${isLight ? 'text-gray-600' : 'text-gray-400'}`}>
             Hantera bokningar och tillgänglighet
           </p>
@@ -423,6 +423,12 @@ export default function AdminPage() {
                         </div>
                         <p className={`text-sm ${isLight ? 'text-gray-600' : 'text-gray-400'} mb-1`}>
                           {formatDate(booking.date)} kl {booking.time}
+                          {' · '}
+                          {booking.paymentStatus === 'refunded'
+                            ? 'Återbetald'
+                            : booking.paymentStatus === 'paid'
+                              ? 'Betald'
+                              : 'Ej betald'}
                         </p>
                         <p className={`text-sm ${isLight ? 'text-gray-700' : 'text-gray-300'}`}>
                           <strong>Kund:</strong> {booking.user?.name || 'Okänt'} ({booking.user?.email})
@@ -434,7 +440,7 @@ export default function AdminPage() {
                         )}
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        {booking.status === 'pending' && (
+                        {booking.status === 'pending' && booking.paymentStatus === 'paid' && (
                           <button
                             onClick={() => updateBookingStatus(booking.id, 'confirmed')}
                             className="min-h-[44px] px-4 py-2 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white rounded-lg text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-green-500"
@@ -445,7 +451,12 @@ export default function AdminPage() {
                         )}
                         {booking.status !== 'cancelled' && (
                           <button
-                            onClick={() => updateBookingStatus(booking.id, 'cancelled')}
+                            onClick={() => {
+                              const message = booking.paymentStatus === 'paid'
+                                ? `Avboka bokningen och återbetala ${booking.amount ? `${booking.amount.toLocaleString('sv-SE')} kr` : 'hela beloppet'} till kunden?`
+                                : 'Avboka den här bokningen?';
+                              if (confirm(message)) updateBookingStatus(booking.id, 'cancelled');
+                            }}
                             className="min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white rounded-lg text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-red-500"
                             aria-label={`Avboka bokning för ${booking.user?.name || 'kund'}`}
                           >

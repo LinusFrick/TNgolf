@@ -27,6 +27,10 @@ yarn-error.log*
 # local env files
 .env
 .env*.local
+vercel-env-variables.txt
+
+# local SQLite database from before the move to Supabase
+prisma/dev.db
 
 # vercel
 .vercel

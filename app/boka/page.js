@@ -108,6 +108,16 @@ export default function BokaPage() {
       window.history.replaceState({}, '', '/boka');
     } else if (paymentStatus === 'cancelled') {
       setError('Betalningen avbröts');
+      // Släpp den reserverade tiden direkt så att den kan bokas igen
+      if (bookingId) {
+        fetch('/api/stripe/cancel-checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bookingId }),
+        })
+          .catch((err) => console.error('Error releasing booking:', err))
+          .finally(() => fetchAvailableSlots());
+      }
       window.history.replaceState({}, '', '/boka');
     }
   }, []);
@@ -239,6 +249,12 @@ export default function BokaPage() {
         const paymentData = await paymentResponse.json();
 
         if (!paymentResponse.ok) {
+          // Betalningen kunde inte startas – släpp tiden som bokningen reserverade
+          fetch('/api/stripe/cancel-checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bookingId: data.id }),
+          }).catch(() => {});
           throw new Error(paymentData.error || 'Betalning misslyckades');
         }
 
