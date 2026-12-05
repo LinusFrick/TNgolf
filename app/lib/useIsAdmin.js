@@ -2,9 +2,9 @@
 import { useSession } from 'next-auth/react';
 import { useState, useEffect, useRef } from 'react';
 
-export function useIsCoach() {
+export function useIsAdmin() {
   const { data: session, status: sessionStatus } = useSession();
-  const [isCoach, setIsCoach] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const checkingRef = useRef(false);
 
@@ -24,26 +24,26 @@ export function useIsCoach() {
       checkingRef.current = true;
       setIsLoading(true);
       
-      // Check if user is coach by making a request to admin API
+      // Check if user is admin by making a request to admin API
       fetch('/api/admin/bookings')
         .then(response => {
-          setIsCoach(response.status !== 403);
+          setIsAdmin(response.status !== 403);
           setIsLoading(false);
           checkingRef.current = false;
         })
         .catch(() => {
-          setIsCoach(false);
+          setIsAdmin(false);
           setIsLoading(false);
           checkingRef.current = false;
         });
     } else {
-      // No session, definitely not a coach
-      setIsCoach(false);
+      // No session, definitely not an admin
+      setIsAdmin(false);
       setIsLoading(false);
       checkingRef.current = false;
     }
   }, [session, sessionStatus]);
 
-  return { isCoach, isLoading };
+  return { isAdmin, isLoading };
 }
 

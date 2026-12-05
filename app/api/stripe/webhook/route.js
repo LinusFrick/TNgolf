@@ -1,14 +1,8 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
-import Stripe from "stripe";
-import { sendNewBookingNotificationEmail } from "../../../lib/email";
+import { prisma } from "../../../lib/prisma";
+import { stripe } from "../../../lib/stripe";
+import { markBookingPaid } from "../../../lib/payments";
 
-const prisma = new PrismaClient();
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-12-18.acacia",
-});
-
-// Important: Disable body parsing for webhooks
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -40,67 +34,29 @@ export async function POST(request) {
       );
     }
 
-    // Handle the event
-    if (event.type === "checkout.session.completed") {
-      const session = event.data.object;
+    const session = event.data.object;
 
-      // Find booking by session ID with user information
-      const booking = await prisma.booking.findFirst({
-        where: { stripeSessionId: session.id },
-        include: { user: true },
-      });
+    if (event.type === "checkout.session.completed" && session.payment_status === "paid") {
+      const result = await markBookingPaid(session);
 
-      if (booking) {
-        await prisma.booking.update({
-          where: { id: booking.id },
-          data: {
-            paymentStatus: "paid",
-            // Keep status as "pending" - admin needs to confirm
-            stripePaymentIntentId: session.payment_intent,
-          },
-        });
-
-        // Get receipt URL from Stripe
-        let receiptUrl = null;
-        try {
-          if (session.payment_intent) {
-            const paymentIntent = await stripe.paymentIntents.retrieve(session.payment_intent, {
-              expand: ['charges'],
-            });
-            if (paymentIntent.charges?.data?.length > 0) {
-              const charge = paymentIntent.charges.data[0];
-              receiptUrl = charge.receipt_url;
-            }
-          }
-        } catch (receiptError) {
-          console.error('Error fetching receipt URL:', receiptError);
-          // Continue without receipt URL
-        }
-
-        // Send email to admin instead of confirmation to customer
-        try {
-          await sendNewBookingNotificationEmail(booking, booking.user, receiptUrl);
-          console.log(`Booking ${booking.id} paid - admin notification sent`);
-        } catch (emailError) {
-          // Log error but don't fail the webhook
-          console.error(`Failed to send admin notification for booking ${booking.id}:`, emailError);
-        }
+      if (result === 'not_found') {
+        // Ska inte kunna hända längre (sessionen går ut före reservationen), men om det ändå gör det
+        // har kunden betalat utan bokning – det måste hanteras manuellt (återbetalning i Stripe).
+        console.error(
+          `PAID WITHOUT BOOKING: Stripe session ${session.id}, payment_intent ${session.payment_intent}, ` +
+          `bookingId ${session.metadata?.bookingId}. Återbetala manuellt i Stripe.`
+        );
       }
     } else if (event.type === "checkout.session.async_payment_failed") {
-      const session = event.data.object;
-
-      const booking = await prisma.booking.findFirst({
-        where: { stripeSessionId: session.id },
+      await prisma.booking.updateMany({
+        where: { stripeSessionId: session.id, paymentStatus: { not: 'paid' } },
+        data: { paymentStatus: "failed" },
       });
-
-      if (booking) {
-        await prisma.booking.update({
-          where: { id: booking.id },
-          data: {
-            paymentStatus: "failed",
-          },
-        });
-      }
+    } else if (event.type === "checkout.session.expired") {
+      // Kunden betalade aldrig – släpp tiden direkt i stället för att vänta på städningen
+      await prisma.booking.deleteMany({
+        where: { stripeSessionId: session.id, paymentStatus: 'pending', status: 'pending' },
+      });
     }
 
     return NextResponse.json({ received: true });
@@ -112,4 +68,3 @@ export async function POST(request) {
     );
   }
 }
-

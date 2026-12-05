@@ -1,24 +1,23 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../../../lib/prisma";
 import { authOptions } from "../../auth/[...nextauth]/route";
-import { isCoachEmail } from "../../../lib/isCoach";
+import { isAdmin } from "../../../lib/isAdmin";
 
-const prisma = new PrismaClient();
 
 export async function GET(request) {
   try {
     const session = await getServerSession(authOptions);
 
-    if (!session?.user?.email) {
+    if (!session?.user?.id) {
       return NextResponse.json(
         { error: "Ej autentiserad" },
         { status: 401 }
       );
     }
 
-    // Check if user is coach
-    if (!isCoachEmail(session.user.email)) {
+    // Check if user is admin
+    if (!(await isAdmin(session))) {
       return NextResponse.json(
         { error: "Ingen behörighet" },
         { status: 403 }

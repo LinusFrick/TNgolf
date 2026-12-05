@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../../../../lib/prisma";
 import { authOptions } from "../../../auth/[...nextauth]/route";
 import { sendCancellationRequestEmail } from "../../../../lib/email";
 
-const prisma = new PrismaClient();
 
 export async function POST(request, { params }) {
   try {

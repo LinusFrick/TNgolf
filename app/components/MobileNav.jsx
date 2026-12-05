@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { useIsCoach } from '../lib/useIsCoach';
+import { useIsAdmin } from '../lib/useIsAdmin';
 
 const sections = [
   { id: 'section-1', label: 'Hem' },
@@ -20,7 +20,7 @@ export default function MobileNav() {
   const [activeSection, setActiveSection] = useState('section-1');
   const { data: session } = useSession();
   const pathname = usePathname();
-  const { isCoach, isLoading: isCheckingCoach } = useIsCoach();
+  const { isAdmin, isLoading: isCheckingAdmin } = useIsAdmin();
 
   const scrollToSection = (sectionId) => {
     const element = document.getElementById(sectionId);
@@ -88,7 +88,7 @@ export default function MobileNav() {
           </li>
         ))}
         {/* Conditional link based on user role */}
-        {isCheckingCoach ? (
+        {isCheckingAdmin ? (
           <li className="flex-1">
             <div 
               className={`w-full text-center min-h-[44px] min-w-[44px] py-2 px-1 rounded-lg animate-pulse ${
@@ -102,11 +102,11 @@ export default function MobileNav() {
               }`}></div>
             </div>
           </li>
-        ) : isCoach ? (
+        ) : isAdmin ? (
           <li className="flex-1">
             <Link
               href="/admin"
-              aria-label="Coach Dashboard"
+              aria-label="Admin"
               aria-current={pathname === '/admin' ? 'page' : undefined}
               className={`w-full text-center min-h-[44px] min-w-[44px] py-2 px-1 rounded-lg transition-all duration-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:ring-offset-2 ${
                 pathname === '/admin'

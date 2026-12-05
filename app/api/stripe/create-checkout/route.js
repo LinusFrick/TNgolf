@@ -1,19 +1,9 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
 import { authOptions } from "../../auth/[...nextauth]/route";
-import Stripe from "stripe";
-
-const prisma = new PrismaClient();
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-12-18.acacia",
-});
-
-const SERVICE_TYPES = {
-  'golftraning': { name: 'Golfträning', price: 1079 },
-  'mental-traning': { name: 'Mental träning (Golf & Mind)', price: 1079 },
-  'gruppträning': { name: 'Gruppträning', price: 1079 },
-};
+import { prisma } from "../../../lib/prisma";
+import { stripe } from "../../../lib/stripe";
+import { SERVICES, CHECKOUT_EXPIRY_MINUTES, canCreateCheckout } from "../../../lib/bookings";
 
 export async function POST(request) {
   try {
@@ -55,7 +45,20 @@ export async function POST(request) {
       );
     }
 
-    const service = SERVICE_TYPES[booking.serviceType];
+    if (booking.status === 'cancelled') {
+      return NextResponse.json({ error: "Bokningen är avbokad" }, { status: 400 });
+    }
+
+    // Betalsessionen måste hinna gå ut innan reservationen släpps – annars kan kunden
+    // betala för en tid som någon annan redan har fått boka.
+    if (!canCreateCheckout(booking)) {
+      return NextResponse.json(
+        { error: "Reservationen har gått ut. Välj tiden igen för att boka." },
+        { status: 410 }
+      );
+    }
+
+    const service = SERVICES[booking.serviceType];
     if (!service) {
       return NextResponse.json(
         { error: "Ogiltig tjänsttyp" },
@@ -67,9 +70,9 @@ export async function POST(request) {
     const dateStr = new Date(booking.date).toLocaleDateString('sv-SE');
 
     // Get base URL from environment or request headers
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL ||
                     process.env.NEXTAUTH_URL ||
-                    (request.headers.get('origin') || request.headers.get('host') 
+                    (request.headers.get('origin') || request.headers.get('host')
                       ? `${request.headers.get('x-forwarded-proto') || 'https'}://${request.headers.get('host')}`
                       : 'http://localhost:3000');
 
@@ -90,6 +93,8 @@ export async function POST(request) {
         },
       ],
       mode: 'payment',
+      // Sessionen går ut innan bokningens reservation gör det (Stripe default är 24 h)
+      expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_EXPIRY_MINUTES * 60,
       success_url: `${baseUrl}/boka?booking=${bookingId}&payment=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/boka?booking=${bookingId}&payment=cancelled`,
       customer_email: booking.user.email,
@@ -122,4 +127,3 @@ export async function POST(request) {
     );
   }
 }
-

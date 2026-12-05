@@ -17,6 +17,7 @@ model User {
   emailVerified DateTime?
   password      String?   // Hashed password for email/password auth
   image         String?
+  role          String    @default("user") // "user" | "admin" – sätts manuellt i databasen
   accounts      Account[]
   sessions      Session[]
   bookings      Booking[]

@@ -1,14 +1,6 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
-
-// Available time slots (matching the calendar view)
-const TIME_SLOTS = [
-  '10:00', '10:30', '10:45', '11:00', '11:30', '11:45',
-  '12:00', '12:30', '13:00', '13:30', '14:00', '14:30',
-  '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00'
-];
+import { prisma } from "../../../lib/prisma";
+import { TIME_SLOTS, blockingBookingWhere } from "../../../lib/bookings";
 
 // Generate dates for the next 3 months
 function generateDateRange() {
@@ -45,15 +37,9 @@ export async function GET(request) {
     const dateRange = generateDateRange();
     
     // Get all existing bookings (all services, not filtered by serviceType for availability check)
-    // Only count bookings that are actually paid or confirmed as booked
-    // Pending bookings without payment should not block the time slot
+    // Samma regel som vid bokning: bekräftade, betalda och pågående betalningar – aldrig avbokade
     const existingBookings = await prisma.booking.findMany({
-      where: {
-        OR: [
-          { status: 'confirmed' },
-          { paymentStatus: 'paid' }, // Paid but not yet confirmed by admin
-        ],
-      },
+      where: blockingBookingWhere(),
       select: {
         date: true,
         time: true,

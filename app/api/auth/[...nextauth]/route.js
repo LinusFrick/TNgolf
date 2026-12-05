@@ -1,10 +1,9 @@
 import NextAuth from "next-auth"
 import GoogleProvider from "next-auth/providers/google"
 import CredentialsProvider from "next-auth/providers/credentials"
-import { PrismaClient } from "@prisma/client"
+import { prisma } from "../../../lib/prisma";
 import bcrypt from "bcryptjs"
 
-const prisma = new PrismaClient()
 
 // Only include Google provider if credentials are provided
 const providers = [

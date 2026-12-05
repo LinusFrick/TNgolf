@@ -1,13 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../../../lib/prisma";
 import { authOptions } from "../../auth/[...nextauth]/route";
-import Stripe from "stripe";
-
-const prisma = new PrismaClient();
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-12-18.acacia",
-});
+import { getLatestCharge } from "../../../lib/stripe";
 
 export async function GET(request, { params }) {
   try {
@@ -56,14 +51,11 @@ export async function GET(request, { params }) {
     let receiptData = null;
     if (booking.stripePaymentIntentId) {
       try {
-        const paymentIntent = await stripe.paymentIntents.retrieve(booking.stripePaymentIntentId, {
-          expand: ['charges'],
-        });
+        const charge = await getLatestCharge(booking.stripePaymentIntentId);
 
-        if (paymentIntent.charges?.data?.length > 0) {
-          const charge = paymentIntent.charges.data[0];
+        if (charge) {
           receiptData = {
-            paymentIntentId: paymentIntent.id,
+            paymentIntentId: booking.stripePaymentIntentId,
             chargeId: charge.id,
             paymentDate: new Date(charge.created * 1000).toLocaleDateString('sv-SE', {
               year: 'numeric',
